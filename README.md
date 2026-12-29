@@ -35,40 +35,62 @@ Raw Transactions (HI-Small, Sept 1–10, 2022)
 │ • 5-way solver benchmark: Baseline, k-Core, Leiden,      │
 │   Naive Benders (v1), and LP-Warmstarted Benders (v2)    │
 └──────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## Key Results
 
 ### 1. Layer 2: Predictive Model Benchmark (Validation Split: 235,308 Accounts)
-Trained on `train` (Sept 1–6) and evaluated on unseen `val` (Sept 7–8) using unweighted log-loss to preserve probability calibration for downstream optimization:
 
 | Model | Train Time | Val PR-AUC | Val ROC-AUC | Val Brier | Recall@500 | Recall@2000 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **XGBoost (Selected)** | **1.27s** | **0.0850** | **0.8202** | **0.006089** | **7.55%** | **17.37%** |
 | LightGBM | 2.18s | 0.0695 | 0.8165 | 0.006122 | 5.95% | 14.23% |
 
-* **Graph topology drives predictive power:** `core_all` (#1, 19.3% gain), `total_degree` (8.9%), `in_degree` (8.5%), and `core_out` (7.7%) dominated feature importance, with the engineered smurfing feature `avg_out_usd` ranking #5 (5.6%).
-* **Calibration verified on Test:** Across the Pareto sweep, actual hidden false positives tracked the expected false-positive cap $\epsilon$ within ~2–10%.
+**Top Predictive Features (XGBoost Gain):**
+
+| Rank | Feature | Gain Share | Signal Type |
+| :---: | :--- | :---: | :--- |
+| 1 | `core_all` | 19.3% | Undirected $k$-core structural centrality |
+| 2 | `total_degree` | 8.9% | Total counterparty connectivity |
+| 3 | `in_degree` | 8.5% | Incoming fan-in connectivity |
+| 4 | `core_out` | 7.7% | Outgoing $k$-core structural centrality |
+| 5 | `avg_out_usd` | 5.6% | Engineered smurfing / transfer-splitting metric |
 
 ---
 
 ### 2. Layer 3: 5-Way Prescriptive Solver Benchmark (Test Subgraph $G_C$: 39,607 Nodes, 42,125 Edges)
 
-We formulate an NP-hard network interdiction MILP maximizing expected illicit edge disruption $\sum_{(i,j)} r_{ij} y_{ij} + \alpha \sum_i p_i x_i$ subject to $y_{ij} \le x_i + x_j$, freeze budget $\sum_i x_i \le 500$, and expected false-positive cap $\sum_i (1 - p_i) x_i \le \epsilon$ swept across $\epsilon \in \{25, 50, 100, 200, 400\}$.
+Evaluated across expected false-positive caps $\epsilon \in \{25, 100, 400\}$ with operational freeze budget $B = 500$ (full 5-point sweep saved in `results/pareto_benchmark_5way.csv`):
 
-| Solver | $\epsilon = 25$ (Time / Caught / FP) | $\epsilon = 100$ (Time / Caught / FP) | $\epsilon = 400$ (Time / Caught / FP) | Max Illicit Edges Blocked | Status |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **`Baseline_MILP`** | 38.36s / 17 / 32 | 38.31s / 31 / 116 | 38.05s / 66 / 434 | 286 | `OPTIMAL` |
-| **`kCore_k2_MILP`** | **1.33s / 20 / 30** | **1.10s** / 31 / 114 | **4.92s** / 53 / 441 | 229 | `OPTIMAL` |
-| **`Leiden_Decomp`** | 7.50s / 17 / **24** | 7.76s / 18 / 108 | 7.69s / 35 / 416 | 159 | `FEASIBLE` |
-| **`Benders_Exact` (v1)** | 475.22s / 0 / 0 | 460.45s / 0 / 0 | 471.86s / 0 / 0 | 0 | `NOT_SOLVED` |
-| **`Benders_WarmStart` (v2)** | 2.15s / 16 / 33 | **2.07s / 34 / 114** | **20.73s / 68 / 432** | **288** | `OPTIMAL` / `FEASIBLE` |
+| Solver | $\epsilon$ Cap | Status | Time (s) | Launderers Caught | True FP | Precision | Illicit Edges Blocked |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Baseline_MILP`** | 25 | `OPTIMAL` | 38.36 | 17 | 32 | 34.69% | 123 |
+| **`kCore_k2_MILP`** | 25 | `OPTIMAL` | **1.33** | **20** | 30 | 40.00% | **132** |
+| **`Leiden_Decomp`** | 25 | `FEASIBLE` | 7.50 | 17 | **24** | **41.46%** | 123 |
+| **`Benders_Exact` (v1)** | 25 | `NOT_SOLVED` | 475.22 | 0 | 0 | 0.00% | 0 |
+| **`Benders_WarmStart` (v2)** | 25 | `OPTIMAL` | 2.15 | 16 | 33 | 32.65% | 121 |
+| **`Baseline_MILP`** | 100 | `OPTIMAL` | 38.31 | 31 | 116 | 21.09% | 169 |
+| **`kCore_k2_MILP`** | 100 | `OPTIMAL` | **1.10** | 31 | 114 | 21.38% | 168 |
+| **`Leiden_Decomp`** | 100 | `FEASIBLE` | 7.76 | 18 | **108** | 14.29% | 135 |
+| **`Benders_Exact` (v1)** | 100 | `NOT_SOLVED` | 460.45 | 0 | 0 | 0.00% | 0 |
+| **`Benders_WarmStart` (v2)** | 100 | `OPTIMAL` | 2.07 | **34** | 114 | **22.97%** | **173** |
+| **`Baseline_MILP`** | 400 | `OPTIMAL` | 38.05 | 66 | 434 | 13.20% | 286 |
+| **`kCore_k2_MILP`** | 400 | `OPTIMAL` | **4.92** | 53 | 441 | 10.73% | 229 |
+| **`Leiden_Decomp`** | 400 | `FEASIBLE` | 7.69 | 35 | **416** | 7.76% | 159 |
+| **`Benders_Exact` (v1)** | 400 | `NOT_SOLVED` | 471.86 | 0 | 0 | 0.00% | 0 |
+| **`Benders_WarmStart` (v2)** | 400 | `FEASIBLE` | 20.73 | **68** | 432 | **13.60%** | **288** |
 
-#### Engineering Takeaways
-1. **Diagnosing & Fixing Benders Decomposition (`benders.py` $\rightarrow$ `benders_warmstart.py`):** Naive cold-start Benders generated dense optimality cuts (~39.6K nonzeros/row) that stalled HiGHS for ~470s (`NOT_SOLVED`). Adding a **0.05s ratio-greedy primal warm-start**, **McDaniel & Devine LP-relaxation cuts (Phase 1)**, and **active-support restriction (Phase 2)** shrank cut density ~20×—delivering an **18× speedup over Baseline MILP** at $\epsilon \le 100$ (**2.04–2.15s**) while matching Baseline's objective within **0.09%** and dominating the hidden ground-truth Pareto frontier for $\epsilon \ge 50$.
-2. **$k$-Core Structural Reduction (`k = 2`) Excels Under Strict FP Budgets:** Peeling degree-1 leaves stripped 84.6% of nodes (39,607 $\rightarrow$ 6,082) and nearly doubled illicit density (1.42% $\rightarrow$ 2.63%). At $\epsilon = 25$ and $\epsilon = 50$, `kCore_k2_MILP` ran **11×–35× faster** and outperformed the full Baseline MILP on hidden ground truth by filtering noisy peripheral outliers.
-3. **Leiden Community Decomposition (`top_communities = 25`):** Captured 96.9% of internal risk in 7.5–9.0s and achieved the highest precision at $\epsilon = 25$ (**41.46%**), but static proportional budget allocation and severed inter-community bridge edges limited scaling at larger $\epsilon$.
+**Solver Trade-Off Summary:**
+
+| Solver | Speedup vs. Baseline | Best Operating Regime | Key Engineering Finding |
+| :--- | :---: | :--- | :--- |
+| **`Baseline_MILP`** | 1.0× (~38s) | Reference benchmark | Proves global optimality on full 39.6K-node graph; verifies XGBoost calibration (`true_fp` tracks $\epsilon$). |
+| **`Benders_WarmStart` (v2)** | **1.8× – 18.5×** | **Overall winner ($\epsilon \ge 50$)** | LP-relaxation cuts + active-support restriction (~20× sparser cuts) match Baseline within 0.09% obj and dominate hidden ground truth. |
+| **`kCore_k2_MILP`** | **7.7× – 34.8×** | **Strict FP budgets ($\epsilon \le 50$)** | Peels 84.6% of nodes (39.6K $\rightarrow$ 6.1K), doubling illicit density and beating Baseline at $\epsilon = 25$; hits recall ceiling at high $\epsilon$. |
+| **`Leiden_Decomp`** | ~5.0× (~7.7s) | Precision-first ($\epsilon = 25$) | Top 25 communities capture 96.9% of internal risk, but static budget splits and severed bridge edges hurt scaling. |
+| **`Benders_Exact` (v1)** | Stalled (~470s) | Diagnostic baseline | Cold-start dense cuts (~39.6K nonzeros/row) choke HiGHS presolve (`NOT_SOLVED`), motivating v2. |
 
 ---
 
